@@ -29,7 +29,10 @@ export async function main(args = process.argv.slice(2), adapters = {}) {
     try {
         const command = args[0];
         const validStart = command === 'start' && args.length === 5 && args[1] === '--org' && /^[a-zA-Z0-9_-]+$/.test(args[2]) && args[3] === '--channel' && ['telegram', 'slack'].includes(args[4]);
-        if (!validStart && !(args.length === 1 && ['prepare', 'check', 'save'].includes(command))) {
+        // `prepare --da`: consent given in advance, for runs without a terminal (e.g. Claude Code).
+        // It covers only the temporary daemon stop for the build and its restart, never pm2 save.
+        const preApproved = command === 'prepare' && args.length === 2 && args[1] === '--da';
+        if (!validStart && !preApproved && !(args.length === 1 && ['prepare', 'check', 'save'].includes(command))) {
             throw new InstallError('ARGUMENTE_INVALIDE', 'ARGUMENTE_INVALIDE');
         }
         const release = JSON.parse(readFileSync(new URL('./installer/engine-release.json', import.meta.url), 'utf8'));
@@ -56,20 +59,31 @@ export async function main(args = process.argv.slice(2), adapters = {}) {
             return 0;
         }
         const options = { release, env: process.env };
+        let buildPause = false;
         if (command === 'prepare' && (adapters.platform ?? process.platform) === 'win32') {
             // Ask before any mutation: the build must stop the running daemon on Windows.
             const snapshot = await runtimeAdapters.inspectRuntime(options, runtimeAdapters);
             if (snapshot.selected) {
-                options.allowBuildPause = await (adapters.confirm ?? confirm)('Pe Windows, build-ul nu poate înlocui fișierele folosite de daemonul cortextOS. Opresc daemonul (și agenții) doar pe durata build-ului și îl repornesc la final. Aprobați?');
+                buildPause = true;
+                if (preApproved) {
+                    process.stdout.write('Acord dat dinainte prin --da: installerul a acceptat oprirea temporară a daemonului cortextOS (și a agenților) pe durata build-ului și repornirea lui la final. Nu a acceptat nimic altceva: pm2 save nu rulează în acest pas.\n');
+                }
+                options.allowBuildPause = preApproved || await (adapters.confirm ?? confirm)('Pe Windows, build-ul nu poate înlocui fișierele folosite de daemonul cortextOS. Opresc daemonul (și agenții) doar pe durata build-ului și îl repornesc la final. Aprobați?');
                 if (!options.allowBuildPause) {
+                    if (!process.stdin.isTTY || !process.stdout.isTTY) {
+                        process.stderr.write('Fără terminal interactiv nu pot întreba. Dacă accepți oprirea temporară a daemonului, rulează din nou cu -Da (nova-prereq.ps1) sau --da (nova-prereq.sh, nova-engine.mjs prepare).\n');
+                    }
                     throw new InstallError('RESTART_CONSENT_REQUIRED', 'Consimțământul pentru oprirea temporară a daemonului lipsește.');
                 }
                 runtimeAdapters.pauseForBuild = adapters.pauseForBuild ?? pauseForBuild;
             }
         }
+        if (preApproved && !buildPause) {
+            process.stdout.write('Opțiunea --da nu a fost folosită: nu era nevoie de oprirea daemonului pentru build.\n');
+        }
         const receipt = await (command === 'prepare' ? prepareEngine : verifyEngine)(options, runtimeAdapters);
         printOutcome(receipt.outcome);
-        if (args[0] === 'prepare') {
+        if (command === 'prepare') {
             process.stdout.write(receipt.daemonResumed ? 'Daemonul a fost oprit pe durata build-ului și repornit (online, cu codul nou). BOSS și canalul nu au fost verificate. KB, voce și dashboard: configurare opțională separată.\n' : 'Procesele existente nu au fost repornite. KB, voce și dashboard: configurare opțională separată.\n');
         }
         return 0;

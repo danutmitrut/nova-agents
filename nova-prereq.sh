@@ -8,9 +8,20 @@
 # folosească nova-init.ps1 în PowerShell nativ.
 #
 # Acceptă variabila de mediu NOVA_AGENT_RUNTIME (codex|claude). Implicit claude.
+#
+# --da: acord dat dinainte, pentru rulări fără terminal interactiv (de exemplu din
+# Claude Code). Acceptă doar oprirea temporară a daemonului cortextOS pe durata
+# build-ului și repornirea lui la final (nevoie doar pe Windows). Nu acceptă pm2 save.
 
 set -e
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+NOVA_PREPARE_ARGS=(prepare)
+for nova_arg in "$@"; do
+  case "$nova_arg" in
+    --da) NOVA_PREPARE_ARGS=(prepare --da) ;;
+    *) echo "Opțiune necunoscută: $nova_arg (singura acceptată: --da)" >&2; exit 1 ;;
+  esac
+done
 
 # ─── Helper-i de output branded ───────────────────────────────────────────
 PURPLE='\033[0;35m'
@@ -226,7 +237,7 @@ else
 fi
 
 nova_step "Verific engine-ul și runtime-ul existent"
-node "$SCRIPT_DIR/scripts/nova-engine.mjs" prepare || nova_fail "Verificarea engine-ului a eșuat; instalarea se oprește."
+node "$SCRIPT_DIR/scripts/nova-engine.mjs" "${NOVA_PREPARE_ARGS[@]}" || nova_fail "Verificarea engine-ului a eșuat; instalarea se oprește."
 
 if [[ "$NOVA_AGENT_RUNTIME" == "claude" ]]; then
   # Seteaza `skipDangerousModePermissionPrompt: true` in ~/.claude/settings.json.

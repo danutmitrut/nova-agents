@@ -11,6 +11,12 @@
 # pentru WSL2/Linux foloseste nova-prereq.sh.
 #
 # Acceptă variabila de mediu $env:NOVA_AGENT_RUNTIME (codex|claude). Implicit claude.
+#
+# -Da: acord dat dinainte, pentru rulări fără terminal interactiv (de exemplu din
+# Claude Code). Acceptă doar oprirea temporară a daemonului cortextOS pe durata
+# build-ului și repornirea lui la final. Nu acceptă pm2 save.
+
+param([switch]$Da)
 
 $ErrorActionPreference = 'Stop'
 $novaOriginalEnvironment = @{}
@@ -339,7 +345,12 @@ if (Get-Command pm2.cmd -ErrorAction SilentlyContinue) {
 }
 
 Nova-Step "Verific engine-ul și runtime-ul existent"
-& node (Join-Path $PSScriptRoot 'scripts\nova-engine.mjs') prepare
+if ($Da) {
+  Nova-Dim "Rulez cu -Da: accept dinainte oprirea temporară a daemonului pentru build și repornirea lui."
+  & node (Join-Path $PSScriptRoot 'scripts\nova-engine.mjs') prepare --da
+} else {
+  & node (Join-Path $PSScriptRoot 'scripts\nova-engine.mjs') prepare
+}
 if ($LASTEXITCODE -ne 0) { Nova-Fail 'Verificarea engine-ului a eșuat; instalarea se oprește.' }
 
 if ($NOVA_AGENT_RUNTIME -eq 'claude') {

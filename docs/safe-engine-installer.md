@@ -27,6 +27,8 @@ Un repo existent este acceptat numai dacă remote-ul său indică repository-ul 
 
 Pe Windows, un daemon cortextOS pornit ține încărcat `node_modules\node-pty\...\conpty.node`, iar `npm ci` pică cu EPERM. Dacă PM2 rulează daemonul identificat, `prepare` cere acord înainte de orice modificare, oprește doar acel daemon (`pm2 stop <id>`) pe durata `npm ci`/build/link și îl repornește (`pm2 restart <id>`) la final, inclusiv după un build eșuat; repornirea e verificată ca online și stabilă, altfel raportează `DAEMON_RESTART_FAILED`. Pe macOS/Linux nu se oprește nimic.
 
+Fără terminal interactiv (de exemplu când actualizarea o rulează Claude Code), întrebarea nu poate fi pusă și `prepare` se oprește cu `RESTART_CONSENT_REQUIRED`. Acordul se poate da dinainte: `nova-prereq.ps1 -Da` (sau `nova-prereq.sh --da`, `node scripts/nova-engine.mjs prepare --da`). Opțiunea acceptă doar oprirea temporară a daemonului pentru build și repornirea lui la final, iar installerul scrie în ieșire ce a acceptat. Nu acceptă `pm2 save` (snapshotul global, care include și alte aplicații PM2); `prepare` nu face `pm2 save`, deci actualizarea nu depinde de el. Fără opțiune, comportamentul rămâne cel de mai sus.
+
 Un update al codului nu este o migrare de date. Dacă `prepare` actualizează sursa dar build-ul sau link-ul eșuează, nu repornește daemonul și nu face rollback automat. Mesajul raportează SHA-ul sursei și ultima compilare reușită; remediază build-ul/link-ul, apoi rulează din nou `prepare`. Nu trata ultima compilare reușită ca build al noului SHA.
 
 ## Căi de verificat, fără a expune secrete

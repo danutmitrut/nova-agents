@@ -27,6 +27,18 @@ for (const script of ['nova-prereq.sh', 'nova-init.sh']) {
     assert.equal(existsSync(join(f.engineRoot, 'orgs')), false);
   });
 }
+test('nova-prereq.sh passes --da to prepare only when asked', t => {
+  for (const [args, expected] of [[[], 'engine:prepare'], [['--da'], 'engine:prepare --da']]) {
+    const f = entrypointFixture(t, { failPhase: '' });
+    f.runBash('nova-prereq.sh', [], args);
+    assert.deepEqual(f.events().filter(x => x.startsWith('engine:')), [expected]);
+  }
+  const f = entrypointFixture(t, { failPhase: '' });
+  const r = f.runBash('nova-prereq.sh', [], ['--yes']);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /Opțiune necunoscută/);
+  assert.equal(f.events().some(x => x.startsWith('engine:')), false);
+});
 test('Claude configuration waits for engine prepare', t => {
   const f = entrypointFixture(t, { runtime: 'claude' });
   assert.notEqual(f.runBash('nova-prereq.sh').status, 0);

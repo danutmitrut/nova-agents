@@ -23,7 +23,7 @@ try {
   & $nodeExe $caWriter $fixtureCA
   Assert-True ($LASTEXITCODE -eq 0) 'Could not create isolated CA fixture.'
   foreach ($presence in @('present','absent')) {
-  foreach ($case in @('prepare', 'check', 'start', 'save', 'unhealthy', 'success', 'prereq')) {
+  foreach ($case in @('prepare', 'check', 'start', 'save', 'unhealthy', 'success', 'prereq', 'prereq-da')) {
     $root = Join-Path $sandbox "$case-$presence"
     $repo = Join-Path $root 'repo with spaces'
     $user = Join-Path $root 'user'
@@ -59,14 +59,14 @@ process.exit(process.argv[2] === process.env.FAIL_PHASE ? 9 : 0);
 '@ | Set-Content "$repo\scripts\nova-engine.mjs" -Encoding UTF8
     $p = New-Object Diagnostics.ProcessStartInfo
     $p.FileName = $PowerShellExe
-    $script = if ($case -eq 'prereq') { 'nova-prereq.ps1' } else { 'nova-init.ps1' }
+    $script = if ($case -in @('prereq', 'prereq-da')) { 'nova-prereq.ps1' } else { 'nova-init.ps1' }
     $wrapper = Join-Path $root 'observe-environment.ps1'
     @'
 $ErrorActionPreference = 'Stop'
 $keys = @('NOVA_AGENT_RUNTIME','CTX_FRAMEWORK_ROOT','CTX_ROOT','CTX_PROJECT_ROOT','CTX_INSTANCE_ID','NODE_EXTRA_CA_CERTS','CORTEXTOS_REPO','Path')
 $before = @{}
 foreach ($key in $keys) { $before[$key] = [Environment]::GetEnvironmentVariable($key, 'Process') }
-& $env:FIXTURE_ENTRYPOINT
+if ($env:FIXTURE_DA) { & $env:FIXTURE_ENTRYPOINT -Da } else { & $env:FIXTURE_ENTRYPOINT }
 $result = $LASTEXITCODE
 foreach ($key in $keys) {
   if ([Environment]::GetEnvironmentVariable($key, 'Process') -cne $before[$key]) { throw ('Environment not restored: ' + $key) }
@@ -91,7 +91,8 @@ exit $result
     $p.EnvironmentVariables['PM2_HOME'] = "$user\.pm2"
     $p.EnvironmentVariables['CORTEXTOS_DIR'] = $engine
     $p.EnvironmentVariables['EVENTS'] = $events
-    $p.EnvironmentVariables['FAIL_PHASE'] = $(if ($case -eq 'prereq') { 'prepare' } else { $case })
+    $p.EnvironmentVariables['FAIL_PHASE'] = $(if ($case -eq 'prereq') { 'prepare' } elseif ($case -eq 'prereq-da') { 'none' } else { $case })
+    if ($case -eq 'prereq-da') { $p.EnvironmentVariables['FIXTURE_DA'] = '1' } else { $p.EnvironmentVariables.Remove('FIXTURE_DA') }
     $p.EnvironmentVariables['BRIDGE_STATUS'] = $(if ($case -eq 'unhealthy') { 'errored' } else { 'online' })
     if ($presence -eq 'present') { $p.EnvironmentVariables['NOVA_AGENT_RUNTIME'] = 'codex' }
     else { $p.EnvironmentVariables.Remove('NOVA_AGENT_RUNTIME') }
@@ -107,9 +108,13 @@ exit $result
     Assert-True ($output -match 'ENVIRONMENT-RESTORED') "Environment restoration failed: $case/$presence`n$output"
     Assert-True ($output -notmatch 'secret-sentinel') 'Raw PM2 environment leaked.'
     $log = @(Get-Content $events)
-    Assert-True (@($log | Where-Object { $_ -eq 'engine:prepare' }).Count -eq 1) "prepare bypassed: $case`n$output"
+    $expectedPrepare = if ($case -eq 'prereq-da') { 'engine:prepare --da' } else { 'engine:prepare' }
+    Assert-True (@($log | Where-Object { $_ -eq $expectedPrepare }).Count -eq 1) "prepare bypassed: $case`n$output"
+    Assert-True (@($log | Where-Object { $_ -like 'engine:prepare*' }).Count -eq 1) "prepare called with wrong arguments: $case`n$output"
     Assert-True ($log -notcontains 'pm2:--version') 'PM2 version invoked before runtime preflight.'
-    if ($case -eq 'success') { Assert-True ($child.ExitCode -eq 0) "Child success did not continue wizard: $output" }
+    # In-process the wrapper sees the last native exit code, not the prereq result: check its summary.
+    if ($case -eq 'prereq-da') { Assert-True ($output -match 'Toolbox Nova Cortex gata') "Prereq -Da did not finish: $output" }
+    elseif ($case -eq 'success') { Assert-True ($child.ExitCode -eq 0) "Child success did not continue wizard: $output" }
     else { Assert-True ($child.ExitCode -ne 0) "Failure reported as success: $case"; Assert-True ($output -notmatch 'Nova Cortex e gata') 'False final success.' }
     if ($case -in @('prepare','prereq','check')) {
       Assert-True (-not (Test-Path "$engine\orgs")) 'Preflight failure wrote org credentials.'

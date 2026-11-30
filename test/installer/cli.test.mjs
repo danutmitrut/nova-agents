@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { main } from '../../scripts/nova-engine.mjs';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 test('CLI prints allowlisted phase evidence without leaking adapter/environment fields', async () => {
     const output = [];
     const original = process.stdout.write;
@@ -57,4 +60,63 @@ test('Windows prepare asks consent before any mutation when a daemon runs', asyn
         assert.equal(await main(['prepare'], adapters), 1);
     } finally { process.stderr.write = original; }
     assert.equal(prepared, false);
+});
+async function quietMain(args, adapters) {
+    const out = [], err = [];
+    const originalOut = process.stdout.write, originalErr = process.stderr.write;
+    const originalDir = process.env.CORTEXTOS_DIR;
+    // Never reach a real engine: point at an empty temporary folder.
+    process.env.CORTEXTOS_DIR = join(mkdtempSync(join(tmpdir(), 'nova-cli-')), 'missing-cortextos');
+    process.stdout.write = text => { out.push(text); return true; };
+    process.stderr.write = text => { err.push(text); return true; };
+    try {
+        // Any git/npm call fails at once: these tests stop at the consent boundary.
+        const run = () => { throw new Error('no external commands in CLI tests'); };
+        return { code: await main(args, { run, ...adapters }), out: out.join(''), err: err.join('') };
+    } finally {
+        process.stdout.write = originalOut; process.stderr.write = originalErr;
+        if (originalDir === undefined) delete process.env.CORTEXTOS_DIR; else process.env.CORTEXTOS_DIR = originalDir;
+    }
+}
+async function withoutTTY(fn) {
+    const stdinTTY = process.stdin.isTTY, stdoutTTY = process.stdout.isTTY;
+    process.stdin.isTTY = false; process.stdout.isTTY = false;
+    try { return await fn(); } finally { process.stdin.isTTY = stdinTTY; process.stdout.isTTY = stdoutTTY; }
+}
+test('Windows prepare without TTY and without --da still refuses before any mutation', async () => {
+    let paused = false;
+    // No confirm adapter: the real confirm() runs and must refuse without a terminal.
+    const r = await withoutTTY(() => quietMain(['prepare'], { platform: 'win32', inspectRuntime: async () => ({ selected: { id: 0 }, processes: [{}] }), pauseForBuild: async () => { paused = true; } }));
+    assert.equal(r.code, 1);
+    assert.match(r.err, /Consimțământul pentru oprirea temporară a daemonului lipsește/);
+    assert.match(r.err, /-Da/);
+    assert.doesNotMatch(r.out, /Acord dat dinainte/);
+    assert.equal(paused, false);
+});
+test('Windows prepare --da without TTY passes build-pause consent only and says what it accepted', async () => {
+    let seen = null, asked = false;
+    const r = await withoutTTY(() => quietMain(['prepare', '--da'], {
+        platform: 'win32',
+        inspectRuntime: async options => { seen ??= options; return { selected: { id: 0 }, processes: [{}, {}] }; },
+        confirm: async () => { asked = true; return false; },
+        pauseForBuild: async () => null,
+    }));
+    assert.equal(asked, false);
+    assert.equal(seen.allowBuildPause, true);
+    assert.equal(seen.allowGlobalSave, undefined);
+    assert.match(r.out, /Acord dat dinainte prin --da: .*oprirea temporară a daemonului .*repornirea lui/);
+    assert.match(r.out, /pm2 save nu rulează/);
+    assert.doesNotMatch(r.err, /RESTART_CONSENT_REQUIRED|Consimțământul|ARGUMENTE_INVALIDE/);
+});
+test('prepare --da without a running daemon says the option was not needed', async () => {
+    const r = await withoutTTY(() => quietMain(['prepare', '--da'], { platform: 'win32', inspectRuntime: async () => ({ selected: null, processes: [] }) }));
+    assert.match(r.out, /Opțiunea --da nu a fost folosită/);
+    assert.doesNotMatch(r.err, /Consimțământul|ARGUMENTE_INVALIDE/);
+});
+test('--da is accepted only for prepare', async () => {
+    for (const args of [['check', '--da'], ['save', '--da'], ['prepare', '--yes'], ['prepare', '--da', '--da'], ['start', '--org', 'x', '--channel', 'slack', '--da']]) {
+        const r = await quietMain(args, { inspectRuntime: async () => ({ selected: null, processes: [] }) });
+        assert.equal(r.code, 1, args.join(' '));
+        assert.match(r.err, /ARGUMENTE_INVALIDE/);
+    }
 });
