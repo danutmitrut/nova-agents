@@ -238,6 +238,58 @@ export async function inspectRuntime(options = {}, adapters = {}) {
     }
     return { processes, selected, pm2Pid: live ? pm2Pid : null, dumps: saved.map(d => ({ path: d.path, exists: d.exists })) };
 }
+/**
+ * Windows keeps loaded native modules (node-pty conpty.node) locked, so npm ci cannot
+ * replace them while the daemon runs. Stop only the identified daemon for the build,
+ * with prior consent, and return the step that restarts it. Elsewhere this is a no-op.
+ */
+export async function pauseForBuild(options = {}, adapters = {}) {
+    if ((adapters.platform ?? process.platform) !== 'win32') {
+        return null;
+    }
+    const c = context(options, adapters);
+    const selected = (await inspectRuntime(c, adapters)).selected;
+    if (!selected) {
+        return null;
+    }
+    if (!c.allowBuildPause) {
+        fail('RESTART_CONSENT_REQUIRED');
+    }
+    const now = adapters.now ?? Date.now;
+    const sleep = adapters.sleep ?? pause;
+    const isAlive = adapters.isAlive ?? alive;
+    await pm2(c, ['stop', String(selected.id)], adapters, true);
+    const stopDeadline = now() + 15000;
+    while (isAlive(selected.pid)) {
+        if (now() > stopDeadline) {
+            fail('DAEMON_STOP_TIMEOUT');
+        }
+        await sleep(250);
+    }
+    return async () => {
+        await pm2(c, ['restart', String(selected.id)], adapters, true);
+        const deadline = now() + 30000;
+        let seen = null;
+        for (;;) {
+            const current = (await readProcesses({ ...adapters, options: c })).find(p => p.id === selected.id);
+            const online = current && current.status === 'online' && Number.isInteger(current.pid) && current.pid > 0 && isAlive(current.pid);
+            if (online) {
+                identity(current, c);
+                // A second identical reading rules out an immediate crash loop.
+                if (seen && seen.pid === current.pid && seen.restarts === current.restarts) {
+                    return { pid: current.pid };
+                }
+                seen = current;
+            } else {
+                seen = null;
+            }
+            if (now() > deadline) {
+                fail('DAEMON_RESTART_FAILED');
+            }
+            await sleep(online ? 3000 : 500);
+        }
+    };
+}
 const signature = snapshot => JSON.stringify(snapshot.processes.map(p => p).sort((a, b) => a.id - b.id));
 function offsets(paths) {
     return paths.map(path => {

@@ -48,3 +48,13 @@ test('CLI save passes approved snapshot boundary and does not dispatch invalid a
     assert.equal(saved, true);
     assert.equal(await main(['start', '--org', 'x'], adapters), 1);
 });
+test('Windows prepare asks consent before any mutation when a daemon runs', async () => {
+    let prepared = false;
+    const adapters = { platform: 'win32', inspectRuntime: async () => ({ selected: { id: 0 }, processes: [{}] }), confirm: async () => false, pauseForBuild: async () => { prepared = true; } };
+    const original = process.stderr.write;
+    process.stderr.write = () => true;
+    try {
+        assert.equal(await main(['prepare'], adapters), 1);
+    } finally { process.stderr.write = original; }
+    assert.equal(prepared, false);
+});

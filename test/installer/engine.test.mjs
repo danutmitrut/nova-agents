@@ -82,6 +82,52 @@ for(const kind of ['untracked','tracked','rename']) test(`${kind} Unicode change
   await assert.rejects(f.prepare(),{code:'DIRTY_WORKTREE'});
   assert.equal(f.git(['rev-parse','HEAD']).stdout.trim(),f.oldSha); assert.ok(existsSync(join(f.root,name)));
 });
+test('untracked Nova Cortex templates copied by nova-init do not block the update and stay in place',async t=>{
+  const f=fixture(t);
+  const names=['nova-cortex-analyst','nova-cortex-analyst-codex','nova-cortex-orchestrator','nova-cortex-orchestrator-codex'];
+  for(const name of names){
+    mkdirSync(join(f.root,'templates',name,'.claude'),{recursive:true});
+    writeFileSync(join(f.root,'templates',name,'CLAUDE.md'),`${name} student copy`);
+    writeFileSync(join(f.root,'templates',name,'.claude','settings.json'),'{}');
+  }
+  const receipt=await f.prepare();
+  assert.equal(f.git(['rev-parse','HEAD']).stdout.trim(),f.newSha);
+  for(const name of names) assert.equal(readFileSync(join(f.root,'templates',name,'CLAUDE.md'),'utf8'),`${name} student copy`);
+  assert.deepEqual(await f.verify(),receipt);
+});
+for(const extra of [['templates','nova-cortex-necunoscut','CLAUDE.md'],['templates','alt-template','CLAUDE.md'],['notă student.txt']]) test(`untracked ${extra.join('/')} beside Nova templates still refuses update`,async t=>{
+  const f=fixture(t);
+  mkdirSync(join(f.root,'templates','nova-cortex-analyst'),{recursive:true});
+  writeFileSync(join(f.root,'templates','nova-cortex-analyst','CLAUDE.md'),'student copy');
+  mkdirSync(join(f.root,...extra.slice(0,-1)),{recursive:true});
+  writeFileSync(join(f.root,...extra),'keep me');
+  await assert.rejects(f.prepare(),error=>error.code==='DIRTY_WORKTREE'&&error.message.includes(extra.join('/'))&&!error.message.includes('nova-cortex-analyst/'));
+  assert.equal(f.git(['rev-parse','HEAD']).stdout.trim(),f.oldSha); assert.ok(existsSync(join(f.root,...extra)));
+});
+test('build pause stops the daemon only around npm and restarts it after success and after failure',async t=>{
+  for(const failing of [false,true]){
+    const f=fixture(t); const events=[];
+    const original=f.adapters.run;
+    f.adapters.run=(command,args,options)=>{ if(command!=='git') events.push(args[1]); if(failing&&args[1]==='ci') throw Error('EPERM conpty.node'); return original(command,args,options); };
+    f.adapters.pauseForBuild=async options=>{ assert.equal(options.allowBuildPause,true); events.push('stop'); return async()=>{ events.push('restart'); }; };
+    const run=engine.prepareEngine({root:f.root,stateRoot:f.env.CORTEXTOS_STATE_DIR,release:f.release,env:f.env,allowBuildPause:true},f.adapters);
+    if(failing){
+      await assert.rejects(run,error=>error.code==='BUILD_FAILED'&&error.daemonResumed===true&&error.sourceSha===f.newSha);
+      assert.deepEqual(events,['stop','ci','restart']);
+    } else {
+      const receipt=await run;
+      assert.equal(receipt.daemonResumed,true);
+      assert.deepEqual(events,['stop','ci','run','link','restart']);
+    }
+  }
+});
+test('failed daemon restart after a verified build is reported without labelling the build failed',async t=>{
+  const f=fixture(t);
+  f.adapters.pauseForBuild=async()=>async()=>{ throw new InstallError('DAEMON_RESTART_FAILED','DAEMON_RESTART_FAILED'); };
+  await assert.rejects(engine.prepareEngine({root:f.root,stateRoot:f.env.CORTEXTOS_STATE_DIR,release:f.release,env:f.env,allowBuildPause:true},f.adapters),
+    error=>error.code==='DAEMON_RESTART_FAILED'&&error.daemonResumed===false&&error.outcome.build==='verified'&&error.lastSuccessfulSha===f.newSha);
+  assert.equal(f.git(['rev-parse','HEAD']).stdout.trim(),f.newSha);
+});
 test('fresh no-checkout clone initializes narrow private state without optional installers',async t=>{
   const f=fixture(t); rmSync(f.root,{recursive:true}); await f.prepare();
   assert.equal(readFileSync(join(f.env.CORTEXTOS_STATE_DIR,'config/enabled-agents.json'),'utf8'),'{}\n');

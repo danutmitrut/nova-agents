@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { prepareEngine, verifyEngine } from './installer/engine.mjs';
 import { InstallError } from './installer/system.mjs';
-import { inspectRuntime, ensureRuntime, guardedSave } from './installer/pm2.mjs';
+import { inspectRuntime, ensureRuntime, guardedSave, pauseForBuild } from './installer/pm2.mjs';
 import { createInterface } from 'node:readline/promises';
 import { resolve, join } from 'node:path';
 import { homedir } from 'node:os';
@@ -55,10 +55,22 @@ export async function main(args = process.argv.slice(2), adapters = {}) {
             printOutcome(result?.outcome ?? pending);
             return 0;
         }
-        const receipt = await (command === 'prepare' ? prepareEngine : verifyEngine)({ release, env: process.env }, runtimeAdapters);
+        const options = { release, env: process.env };
+        if (command === 'prepare' && (adapters.platform ?? process.platform) === 'win32') {
+            // Ask before any mutation: the build must stop the running daemon on Windows.
+            const snapshot = await runtimeAdapters.inspectRuntime(options, runtimeAdapters);
+            if (snapshot.selected) {
+                options.allowBuildPause = await (adapters.confirm ?? confirm)('Pe Windows, build-ul nu poate înlocui fișierele folosite de daemonul cortextOS. Opresc daemonul (și agenții) doar pe durata build-ului și îl repornesc la final. Aprobați?');
+                if (!options.allowBuildPause) {
+                    throw new InstallError('RESTART_CONSENT_REQUIRED', 'Consimțământul pentru oprirea temporară a daemonului lipsește.');
+                }
+                runtimeAdapters.pauseForBuild = adapters.pauseForBuild ?? pauseForBuild;
+            }
+        }
+        const receipt = await (command === 'prepare' ? prepareEngine : verifyEngine)(options, runtimeAdapters);
         printOutcome(receipt.outcome);
         if (args[0] === 'prepare') {
-            process.stdout.write('Procesele existente nu au fost repornite. KB, voce și dashboard: configurare opțională separată.\n');
+            process.stdout.write(receipt.daemonResumed ? 'Daemonul a fost oprit pe durata build-ului și repornit (online, cu codul nou). BOSS și canalul nu au fost verificate. KB, voce și dashboard: configurare opțională separată.\n' : 'Procesele existente nu au fost repornite. KB, voce și dashboard: configurare opțională separată.\n');
         }
         return 0;
     }
@@ -67,6 +79,12 @@ export async function main(args = process.argv.slice(2), adapters = {}) {
         printOutcome(error.outcome ?? { ...pending, saveReason: 'operation-refused-or-incomplete' }, text => process.stderr.write(text));
         if (error.sourceSha) {
             process.stderr.write(`Sursă: ${error.sourceSha}; ultima compilare reușită: ${error.lastSuccessfulSha ?? 'lipsește'}\n`);
+        }
+        if (error.daemonResumed === true) {
+            process.stderr.write('Daemonul oprit pentru build a fost repornit.\n');
+        }
+        else if (error.daemonResumed === false) {
+            process.stderr.write('Daemonul oprit pentru build NU a pornit înapoi; verifică cu: pm2 status\n');
         }
         return 1;
     }

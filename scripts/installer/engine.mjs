@@ -27,6 +27,26 @@ function attempt(code, fn) {
   }
 }
 
+// Nova Cortex templates that nova-init copies into <engine>/templates/. Only these
+// exact directory names, read from this repository, are tolerated as untracked.
+const WIZARD_TEMPLATES = (() => {
+  try {
+    const source = new URL('../../templates/', import.meta.url);
+    return new Set(readdirSync(source, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && entry.name.startsWith('nova-cortex-'))
+      .map(entry => entry.name));
+  } catch {
+    return new Set();
+  }
+})();
+
+function wizardTemplate(status, path) {
+  // Untracked files strictly inside templates/<nova template>/; never the directory
+  // entry itself (a symlink would appear there), never tracked or renamed paths.
+  const parts = path.split('/');
+  return status === '??' && parts.length > 2 && parts[0] === 'templates' && WIZARD_TEMPLATES.has(parts[1]) && !parts.includes('..') && !parts.includes('');
+}
+
 function dirtyPaths(output) {
   const fields = output.split('\0');
   const paths = [];
@@ -35,6 +55,9 @@ function dirtyPaths(output) {
       continue;
     }
     const status = fields[i].slice(0, 2);
+    if (wizardTemplate(status, fields[i].slice(3))) {
+      continue;
+    }
     paths.push(fields[i].slice(3));
     if (/[RC]/.test(status)) {
       paths.push(fields[++i]);
@@ -265,6 +288,8 @@ export async function prepareEngine(options, adapters = {}) {
     throw fail('SOURCE_SHA_MISMATCH');
   }
   const last = lastReceipt(c);
+  let resume = null;
+  let result;
   try {
     regular(join(c.root, 'package.json'));
     regular(join(c.root, 'package-lock.json'));
@@ -272,6 +297,10 @@ export async function prepareEngine(options, adapters = {}) {
       throw fail('PACKAGE_MISMATCH');
     }
     const npm = c.resolveNodeTool('npm', { env: c.env });
+    // Windows: npm ci cannot replace native modules a running daemon has loaded.
+    if (typeof c.pauseForBuild === 'function') {
+      resume = await c.pauseForBuild({ root: c.root, stateRoot: c.stateRoot, env: c.env, allowBuildPause: options.allowBuildPause === true }, c);
+    }
     const command = args => c.run(npm.node, [npm.script, ...args], { cwd: c.root, env: c.env, timeoutMs: 600000 });
     attempt('BUILD_FAILED', () => {
       command(['ci']);
@@ -289,14 +318,37 @@ export async function prepareEngine(options, adapters = {}) {
     const temporary = path + '.' + randomBytes(8).toString('hex') + '.tmp';
     writeFileSync(temporary, JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     renameSync(temporary, path);
-    return { ...receipt, outcome: phaseOutcome(c, receipt) };
+    result = { ...receipt, outcome: phaseOutcome(c, receipt) };
   } catch (error) {
     const safe = error instanceof system.InstallError ? error : fail('PREPARE_FAILED');
     safe.sourceSha = sourceSha;
     safe.lastSuccessfulSha = last?.sha ?? null;
     safe.outcome = phaseOutcome(c, { sha: sourceSha }, { build: 'failed' });
+    if (resume) {
+      // Bring the stopped daemon back even when the build failed; report, never hide, a failed restart.
+      try {
+        await resume();
+        safe.daemonResumed = true;
+      } catch {
+        safe.daemonResumed = false;
+      }
+    }
     throw safe;
   }
+  if (resume) {
+    try {
+      await resume();
+    } catch (error) {
+      const safe = error instanceof system.InstallError ? error : fail('DAEMON_RESTART_FAILED');
+      safe.sourceSha = sourceSha;
+      safe.lastSuccessfulSha = sourceSha;
+      safe.outcome = result.outcome;
+      safe.daemonResumed = false;
+      throw safe;
+    }
+    result.daemonResumed = true;
+  }
+  return result;
 }
 
 /** Read-only provenance check; harmless untracked wizard templates are allowed. */

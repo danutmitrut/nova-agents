@@ -221,3 +221,58 @@ for (const [name, action, code] of [
         action(f);
     } return result; }; await assert.rejects(mod.ensureRuntime(f.options, f.adapters), { code }); assert.deepEqual(f.mutations.map(x => x.operation), ['restart']); });
 }
+function buildPauseFixture(t, change = {}) {
+    const f = fixture(t);
+    f.base.pm2_env.exec_interpreter = process.execPath;
+    let running = true;
+    const original = f.adapters.run;
+    f.adapters.platform = 'win32';
+    f.adapters.isAlive = pid => pid === 88 || (running && pid === f.base.pid);
+    f.adapters.run = (node, args, opts) => {
+        if (args[1] === 'stop') {
+            f.mutations.push({ operation: 'stop', target: Number(args[2]) });
+            if (!change.stopHangs) {
+                running = false;
+                f.base.pm2_env.status = 'stopped';
+            }
+            return { stdout: '' };
+        }
+        if (args[1] === 'restart') {
+            f.mutations.push({ operation: 'restart', target: Number(args[2]), env: opts.env });
+            running = true;
+            f.base.pid = 202;
+            f.base.pm2_env.status = change.crashLoop ? 'errored' : 'online';
+            return { stdout: '' };
+        }
+        return original(node, args, opts);
+    };
+    return f;
+}
+test('Windows build pause stops only the identified daemon and restarts it online', async t => {
+    const f = buildPauseFixture(t);
+    const resume = await mod.pauseForBuild({ ...f.options, allowBuildPause: true }, f.adapters);
+    assert.deepEqual(f.mutations.map(x => [x.operation, x.target]), [['stop', 0]]);
+    assert.deepEqual(await resume(), { pid: 202 });
+    assert.deepEqual(f.mutations.map(x => [x.operation, x.target]), [['stop', 0], ['restart', 0]]);
+});
+test('Windows build pause without consent refuses before stopping', async t => {
+    const f = buildPauseFixture(t);
+    await assert.rejects(mod.pauseForBuild(f.options, f.adapters), { code: 'RESTART_CONSENT_REQUIRED' });
+    assert.deepEqual(f.mutations, []);
+});
+test('build pause is a no-op outside Windows and with no PM2 daemon', async t => {
+    const f = buildPauseFixture(t);
+    assert.equal(await mod.pauseForBuild({ ...f.options, allowBuildPause: true }, { ...f.adapters, platform: 'darwin' }), null);
+    const empty = fixture(t, { empty: true });
+    assert.equal(await mod.pauseForBuild({ ...empty.options, allowBuildPause: true }, { ...empty.adapters, platform: 'win32' }), null);
+    assert.deepEqual([...f.mutations, ...empty.mutations], []);
+});
+test('build pause reports a daemon that does not stay online after restart', async t => {
+    const f = buildPauseFixture(t, { crashLoop: true });
+    const resume = await mod.pauseForBuild({ ...f.options, allowBuildPause: true }, f.adapters);
+    await assert.rejects(resume(), { code: 'DAEMON_RESTART_FAILED' });
+});
+test('build pause refuses to continue while the stopped daemon process stays alive', async t => {
+    const f = buildPauseFixture(t, { stopHangs: true });
+    await assert.rejects(mod.pauseForBuild({ ...f.options, allowBuildPause: true }, f.adapters), { code: 'DAEMON_STOP_TIMEOUT' });
+});
