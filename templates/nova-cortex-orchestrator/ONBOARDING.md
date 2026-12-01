@@ -540,6 +540,7 @@ cd "$CTX_FRAMEWORK_ROOT" && cortextos add-agent "$ANALYST_NAME" --template nova-
 
 	cat > "${CTX_FRAMEWORK_ROOT}/orgs/${CTX_ORG}/agents/${ANALYST_NAME}/.env" << EOF
 	NOVA_CONTROL_CHANNEL=slack
+	NOVA_AGENT_RUNTIME=claude
 	SLACK_BOT_TOKEN=${SLACK_BOT_TOKEN}
 	SLACK_CHANNEL_ID=${SLACK_CHANNEL_ID}
 	EOF
@@ -601,7 +602,10 @@ cd "$CTX_FRAMEWORK_ROOT" && cortextos add-agent <analyst_name> --template nova-c
 # Write .env for the analyst
 # IMPORTANT: ALLOWED_USER must be the NUMERIC Telegram user ID (e.g. 1234567890), NOT a username.
 # Use the same user ID from your own .env (ORCH_USER_ID from Phase 6a setup).
+# NOVA_CONTROL_CHANNEL and NOVA_AGENT_RUNTIME match your own .env; nova-runtime-switch (L19 fallback) reads them.
 cat > "${CTX_FRAMEWORK_ROOT}/orgs/${CTX_ORG}/agents/<analyst_name>/.env" << EOF
+NOVA_CONTROL_CHANNEL=telegram
+NOVA_AGENT_RUNTIME=claude
 BOT_TOKEN=<token from user>
 CHAT_ID=<chat_id from getUpdates>
 ALLOWED_USER=<numeric user ID from getUpdates - same as your ORCH_USER_ID>

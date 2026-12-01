@@ -60,6 +60,27 @@ env_value() {
   fi
 }
 
+# Same inference as nova-runtime-switch.sh: older Analyst .env files have only the
+# channel credentials, without NOVA_CONTROL_CHANNEL.
+detect_channel() {
+  local file="$1"
+  local explicit
+  explicit="$(env_value "$file" NOVA_CONTROL_CHANNEL)"
+  if [[ -n "$explicit" ]]; then
+    printf '%s\n' "$explicit"
+    return
+  fi
+  [[ -f "$file" ]] || return 0
+  local telegram=0 slack=0
+  grep -q '^BOT_TOKEN=' "$file" && telegram=1
+  grep -q '^SLACK_BOT_TOKEN=' "$file" && slack=1
+  if [[ "$telegram" -eq 1 && "$slack" -eq 0 ]]; then
+    echo telegram
+  elif [[ "$slack" -eq 1 && "$telegram" -eq 0 ]]; then
+    echo slack
+  fi
+}
+
 mask_value() {
   local value="$1"
   if [[ -z "$value" ]]; then
@@ -105,7 +126,11 @@ for agent in "${agents[@]}"; do
 
   runtime="$(json_value "$config" runtime)"
   model="$(json_value "$config" model)"
-  channel="$(env_value "$env_file" NOVA_CONTROL_CHANNEL)"
+  channel="$(detect_channel "$env_file")"
+  channel_note=""
+  if [[ -n "$channel" && -z "$(env_value "$env_file" NOVA_CONTROL_CHANNEL)" ]]; then
+    channel_note=" (inferred; NOVA_CONTROL_CHANNEL not set in .env)"
+  fi
   nova_runtime="$(env_value "$env_file" NOVA_AGENT_RUNTIME)"
   expected_runtime="$(expected_nova_runtime "$runtime")"
 
@@ -116,7 +141,7 @@ for agent in "${agents[@]}"; do
   if [[ -n "$expected_runtime" && -n "$nova_runtime" && "$nova_runtime" != "$expected_runtime" ]]; then
     echo "  warning: NOVA_AGENT_RUNTIME should normally be '$expected_runtime' for '$runtime'"
   fi
-  echo "  channel: ${channel:-missing}"
+  echo "  channel: ${channel:-missing}${channel_note}"
 
   case "$channel" in
     telegram)

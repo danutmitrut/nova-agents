@@ -92,6 +92,38 @@ env_value() {
   fi
 }
 
+# Agents created by the orchestrator onboarding before NOVA_CONTROL_CHANNEL was written
+# have only the channel credentials. Infer the channel from which credential keys exist;
+# both or neither stays unknown.
+detect_channel() {
+  local file="$1"
+  local explicit
+  explicit="$(env_value "$file" NOVA_CONTROL_CHANNEL)"
+  if [[ -n "$explicit" ]]; then
+    printf '%s\n' "$explicit"
+    return
+  fi
+  [[ -f "$file" ]] || return 0
+  local telegram=0 slack=0
+  grep -q '^BOT_TOKEN=' "$file" && telegram=1
+  grep -q '^SLACK_BOT_TOKEN=' "$file" && slack=1
+  if [[ "$telegram" -eq 1 && "$slack" -eq 0 ]]; then
+    echo telegram
+  elif [[ "$slack" -eq 1 && "$telegram" -eq 0 ]]; then
+    echo slack
+  fi
+}
+
+# Append KEY=value on its own line even when the file does not end with a newline.
+append_env() {
+  local file="$1"
+  local line="$2"
+  if [[ -s "$file" && -n "$(tail -c 1 "$file")" ]]; then
+    printf '\n' >> "$file"
+  fi
+  printf '%s\n' "$line" >> "$file"
+}
+
 require_env() {
   local key="$1"
   local value
@@ -115,7 +147,11 @@ preflight() {
     command -v claude >/dev/null 2>&1 || { echo "Missing claude CLI. Run nova-prereq for Claude or install/authenticate Claude Code first." >&2; exit 1; }
   fi
 
-  channel="$(env_value "$AGENT_DIR/.env" NOVA_CONTROL_CHANNEL)"
+  channel="$(detect_channel "$AGENT_DIR/.env")"
+  if [[ -n "$channel" && -z "$(env_value "$AGENT_DIR/.env" NOVA_CONTROL_CHANNEL)" ]]; then
+    echo "note: NOVA_CONTROL_CHANNEL missing in $AGENT_DIR/.env; inferred '$channel' from its credentials." >&2
+    CHANNEL_INFERRED=1
+  fi
   case "$channel" in
     telegram)
       require_env BOT_TOKEN
@@ -346,7 +382,10 @@ NODE
       sed "s|^NOVA_AGENT_RUNTIME=.*|NOVA_AGENT_RUNTIME=$TARGET_AGENT_RUNTIME|" "$AGENT_DIR/.env" > "$AGENT_DIR/.env.tmp"
       mv "$AGENT_DIR/.env.tmp" "$AGENT_DIR/.env"
     else
-      echo "NOVA_AGENT_RUNTIME=$TARGET_AGENT_RUNTIME" >> "$AGENT_DIR/.env"
+      append_env "$AGENT_DIR/.env" "NOVA_AGENT_RUNTIME=$TARGET_AGENT_RUNTIME"
+    fi
+    if [[ "${CHANNEL_INFERRED:-0}" -eq 1 ]]; then
+      append_env "$AGENT_DIR/.env" "NOVA_CONTROL_CHANNEL=$channel"
     fi
     chmod 600 "$AGENT_DIR/.env"
   fi
