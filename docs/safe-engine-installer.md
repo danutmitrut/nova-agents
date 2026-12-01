@@ -17,7 +17,7 @@ Pe macOS/Linux, separatorii sunt `/`; formele comenzilor sunt aceleași. `prepar
 
 Nu înlocui `start` cu `cortextos start boss`: helper-ul nu are fallback automat către CLI-ul upstream, deoarece acel traseu poate ocoli verificările de runtime/snapshot. Pentru Slack, wizardul pornește bridge-ul numai după `start`; nu porni manual alte procese pentru a „face să treacă” verificarea.
 
-Instalările din ediția 1 (macOS/Linux, motor clonat din `grandamenium/cortextos`, uneori cu `core.bare=true`) se mută pe versiunea fixată cu `node scripts/nova-migrare-editia1.mjs --da`; vezi `docs/migrare-editia1.md`.
+Instalările din ediția 1 (macOS, Linux și Windows nativ; motor clonat din `grandamenium/cortextos`, uneori cu `core.bare=true`) se mută pe versiunea fixată cu `node scripts/nova-migrare-editia1.mjs --da`; vezi `docs/migrare-editia1.md`.
 
 ## Pinul și limitele actualizării
 

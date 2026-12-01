@@ -69,9 +69,9 @@ Prereq-ul va instala Codex CLI dar **nu se poate autentifica singur**. Scriptul 
 4. Când vezi promptul `>` în terminal, tastează `/exit`
 5. Revino în terminalul cu prereq și rulează din nou comanda de prereq — acum va trece
 
-### Dacă prereq-ul se oprește cu `NOT_ENGINE_REPOSITORY` sau `REMOTE_MISMATCH` (instalare din ediția 1, Mac/Linux)
+### Dacă prereq-ul se oprește cu `NOT_ENGINE_REPOSITORY`, `REMOTE_MISMATCH` sau `DIRTY_WORKTREE` doar pe `ecosystem.config.js` (instalare din ediția 1)
 
-Motorul a fost instalat altfel în ediția 1. Nu rula `git reset`, `git clean` sau `git stash` și nu șterge `~/cortextos`. Rulează întâi `node scripts/nova-migrare-editia1.mjs` (doar verifică), apoi, cu acordul utilizatorului, `node scripts/nova-migrare-editia1.mjs --da`. Dacă se oprește cu `LOCAL_COMMITS`, arată-i lista și întreabă-l dacă vrea să păstreze commiturile deoparte (`--da --pastreaza-commituri`). După migrare, `bash nova-prereq.sh --da`. Detalii: `docs/migrare-editia1.md`.
+Motorul a fost instalat altfel în ediția 1. Nu rula `git reset`, `git clean` sau `git stash` și nu șterge `~/cortextos` (pe Windows `$HOME\cortextos`). Rulează întâi `node scripts/nova-migrare-editia1.mjs` (doar verifică), apoi, cu acordul utilizatorului, `node scripts/nova-migrare-editia1.mjs --da`. Dacă se oprește cu `LOCAL_COMMITS`, arată-i lista și întreabă-l dacă vrea să păstreze commiturile deoparte (`--da --pastreaza-commituri`). După migrare: pe Mac/Linux `bash nova-prereq.sh --da`, pe Windows `powershell -NoProfile -ExecutionPolicy Bypass -File .\nova-prereq.ps1 -Da`. Pe Windows, `--da` înseamnă și acordul ca daemonul și agenții să fie opriți pe durata build-ului și reporniți la final (spune-i asta utilizatorului înainte). Detalii: `docs/migrare-editia1.md`.
 
 ### Dacă apare eroarea "lipsesc drepturi de Administrator" (Windows)
 

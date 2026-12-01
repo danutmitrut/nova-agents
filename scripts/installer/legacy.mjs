@@ -11,6 +11,11 @@
 // student explicitly agrees to keep them aside (they stay on their branch and in a
 // bundle backup). Then it moves the engine to the pinned release, builds it with the
 // normal prepareEngine and restarts the PM2 daemon so it loads the new code.
+//
+// Windows: a running daemon keeps node-pty's conpty.node loaded and locked, so npm ci
+// cannot replace it (EPERM). As in the normal installer, the identified daemon is
+// stopped only for the build (--da is the consent) and restarted afterwards by
+// prepareEngine itself, also when the build fails.
 import { existsSync, lstatSync, mkdirSync, copyFileSync, writeFileSync, readFileSync } from 'node:fs';
 import { join, resolve, dirname, basename } from 'node:path';
 import { homedir } from 'node:os';
@@ -140,8 +145,8 @@ function generatedFile(c) {
 /** Read-only inspection: nothing in the engine folder, state or PM2 changes. */
 export async function inspectLegacyEngine(options, adapters = {}) {
   const platform = adapters.platform ?? process.platform;
-  if (platform === 'win32') {
-    throw fail('MIGRATION_UNSUPPORTED_PLATFORM');
+  if (!['darwin', 'linux', 'win32'].includes(platform)) {
+    throw fail('MIGRATION_UNSUPPORTED_PLATFORM', [platform]);
   }
   const c = context(options, adapters);
   if (!existsSync(c.root)) {
@@ -209,6 +214,13 @@ export async function migrateLegacyEngine(options, adapters = {}) {
     return { ...report, migrated: false };
   }
   const c = context(options, adapters);
+  // Windows: prepareEngine stops the daemon for npm ci/build and restarts it itself.
+  // Check the step exists before any change, never after the checkout.
+  const pauseDaemon = (adapters.platform ?? process.platform) === 'win32' && Boolean(report.daemon);
+  const restartStep = pauseDaemon ? adapters.pauseForBuild : adapters.restartDaemon;
+  if (report.daemon && typeof restartStep !== 'function') {
+    throw fail('RUNTIME_RESTART_REQUIRED');
+  }
   // Fetch first (only adds objects and FETCH_HEAD), so commits already published in
   // the pinned release are not counted as the student's own.
   try {
@@ -286,16 +298,27 @@ export async function migrateLegacyEngine(options, adapters = {}) {
   const prepare = adapters.prepareEngine ?? prepareEngine;
   let receipt;
   try {
-    receipt = await prepare({ root: c.root, stateRoot: c.stateRoot, release: c.release, env: c.env }, adapters);
+    receipt = await prepare({ root: c.root, stateRoot: c.stateRoot, release: c.release, env: c.env, allowBuildPause: pauseDaemon }, pauseDaemon ? adapters : { ...adapters, pauseForBuild: undefined });
   } catch (error) {
-    // The source already moved; the running daemon still has the old code in memory.
+    // The source already moved. macOS/Linux: the running daemon still has the old code
+    // in memory. Windows: the daemon was stopped for the build and prepareEngine tried
+    // to restart it (error.daemonResumed says whether it came back).
     const safe = error instanceof system.InstallError ? error : fail('PREPARE_FAILED');
     safe.backup = backup;
     safe.stage = 'build';
+    safe.daemonPaused = pauseDaemon;
     throw safe;
   }
   let daemon = null;
-  if (report.daemon) {
+  if (pauseDaemon) {
+    if (receipt?.daemonResumed !== true) {
+      const safe = fail('DAEMON_RESTART_FAILED');
+      safe.backup = backup;
+      safe.receipt = receipt;
+      throw safe;
+    }
+    daemon = { resumed: true };
+  } else if (report.daemon) {
     const restart = adapters.restartDaemon;
     if (typeof restart !== 'function') {
       throw fail('RUNTIME_RESTART_REQUIRED');
