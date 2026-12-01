@@ -354,42 +354,28 @@ if ($Da) {
 if ($LASTEXITCODE -ne 0) { Nova-Fail 'Verificarea engine-ului a eșuat; instalarea se oprește.' }
 
 if ($NOVA_AGENT_RUNTIME -eq 'claude') {
-  # Seteaza skipDangerousModePermissionPrompt — evita prompt-ul de --dangerously-skip-permissions
-  # care blocheaza PTY-ul cortextOS (Claude Code 2.1.133+).
+  # Seteaza skipDangerousModePermissionPrompt (evita prompt-ul de --dangerously-skip-permissions
+  # care blocheaza PTY-ul cortextOS, Claude Code 2.1.133+) si marcheaza onboarding-ul ca terminat
+  # (evita first-run wizard la fiecare lansare PTY). Fisierele se citesc si se scriu prin Node:
+  # ConvertFrom-Json din PowerShell 5.1 refuza cheile care difera doar prin majuscule
+  # (Claude Code scrie "c:/x" si "C:/x" in .claude.json), iar o rescriere prin PowerShell ar pierde una.
+  $claudeConfigHelper = Join-Path $PSScriptRoot 'scripts\installer\claude-config.mjs'
   $claudeSettingsFile = Join-Path $env:USERPROFILE '.claude\settings.json'
-  if (Test-Path $claudeSettingsFile) {
-    $settings = Get-Content $claudeSettingsFile -Raw | ConvertFrom-Json
-    if (-not $settings.skipDangerousModePermissionPrompt) {
-      Nova-Say "Setez skipDangerousModePermissionPrompt in .claude\settings.json..."
-      $settingsBackup = "$claudeSettingsFile.nova-bak"
-      if (-not (Test-Path $settingsBackup)) { Copy-Item $claudeSettingsFile $settingsBackup -ErrorAction SilentlyContinue }
-      $settings | Add-Member -NotePropertyName 'skipDangerousModePermissionPrompt' -NotePropertyValue $true -Force
-      $settings | ConvertTo-Json -Depth 20 | Set-Content $claudeSettingsFile -Encoding UTF8
-      Nova-Ok "skipDangerousModePermissionPrompt setat"
-    } else {
-      Nova-Ok "skipDangerousModePermissionPrompt deja setat"
-    }
-  } else {
-    New-Item -ItemType Directory -Path (Join-Path $env:USERPROFILE '.claude') -Force | Out-Null
-    '{"skipDangerousModePermissionPrompt": true}' | Set-Content $claudeSettingsFile -Encoding UTF8
-    Nova-Ok "Creat .claude\settings.json cu skipDangerousModePermissionPrompt"
-  }
-
-  # Marcheaza onboarding-ul ca terminat — evita first-run wizard la fiecare lansare PTY.
   $claudeProfileFile = Join-Path $env:USERPROFILE '.claude.json'
-  if (Test-Path $claudeProfileFile) {
-    $claudeProfile = Get-Content $claudeProfileFile -Raw | ConvertFrom-Json
-    if (-not $claudeProfile.hasCompletedOnboarding) {
-      Nova-Say "Marchez onboarding Claude Code ca terminat in .claude.json..."
-      $profileBackup = "$claudeProfileFile.nova-bak"
-      if (-not (Test-Path $profileBackup)) { Copy-Item $claudeProfileFile $profileBackup -ErrorAction SilentlyContinue }
-      $claudeProfile | Add-Member -NotePropertyName 'hasCompletedOnboarding' -NotePropertyValue $true -Force
-      $claudeProfile | Add-Member -NotePropertyName 'hasInitOnboardingBeenShown' -NotePropertyValue $true -Force
-      $claudeProfile | Add-Member -NotePropertyName 'lastOnboardingVersion' -NotePropertyValue '2.0.26' -Force
-      $claudeProfile | ConvertTo-Json -Depth 20 | Set-Content $claudeProfileFile -Encoding UTF8
-      Nova-Ok "Flag hasCompletedOnboarding setat"
-    } else {
-      Nova-Ok "Onboarding Claude Code deja marcat ca terminat"
+  foreach ($claudeConfig in @(@('settings', $claudeSettingsFile), @('profile', $claudeProfileFile))) {
+    $claudeConfigResult = & node $claudeConfigHelper $claudeConfig[0] $claudeConfig[1]
+    if ($LASTEXITCODE -ne 0) { Nova-Fail "Nu am putut actualiza $($claudeConfig[1])." }
+    $claudeConfigKey = "$($claudeConfig[0]):$claudeConfigResult"
+    switch ($claudeConfigKey) {
+      'settings:created' { Nova-Ok "Creat .claude\settings.json cu skipDangerousModePermissionPrompt" }
+      'settings:set'     { Nova-Ok "skipDangerousModePermissionPrompt setat in .claude\settings.json" }
+      'settings:already' { Nova-Ok "skipDangerousModePermissionPrompt deja setat" }
+      'profile:set'      { Nova-Ok "Flag hasCompletedOnboarding setat in .claude.json" }
+      'profile:already'  { Nova-Ok "Onboarding Claude Code deja marcat ca terminat" }
+      'profile:absent'   { }
+      default {
+        Nova-Warn "$($claudeConfig[1]) nu e JSON valid; l-am lasat neschimbat (fara flag-urile Nova)."
+      }
     }
   }
 

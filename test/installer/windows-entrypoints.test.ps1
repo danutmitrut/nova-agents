@@ -35,6 +35,10 @@ try {
     foreach ($name in @('nova-init.ps1', 'nova-prereq.ps1', 'templates', 'slack-bridge')) { Copy-Item (Join-Path $repoSource $name) $repo -Recurse }
     New-Item -ItemType Directory "$repo\scripts\installer" | Out-Null
     Copy-Item (Join-Path $repoSource 'scripts\installer\slack-status.mjs') "$repo\scripts\installer\slack-status.mjs"
+    Copy-Item (Join-Path $repoSource 'scripts\installer\claude-config.mjs') "$repo\scripts\installer\claude-config.mjs"
+    # Claude Code writes project keys that differ only by drive-letter case; PowerShell 5.1 ConvertFrom-Json rejects them.
+    $claudeProfileFixture = '{"numStartups":3,"projects":{"c:/agent-motion":{"hasTrustDialogAccepted":true},"C:/agent-motion":{"hasTrustDialogAccepted":false}}}'
+    [IO.File]::WriteAllText("$user\.claude.json", $claudeProfileFixture)
     '{}' | Set-Content "$user\.codex\auth.json"
     '{}' | Set-Content "$user\.claude\.credentials.json"
     $events = Join-Path $root 'events'
@@ -114,6 +118,17 @@ exit $result
     Assert-True ($log -notcontains 'pm2:--version') 'PM2 version invoked before runtime preflight.'
     # In-process the wrapper sees the last native exit code, not the prereq result: check its summary.
     if ($case -eq 'prereq-da') { Assert-True ($output -match 'Toolbox Nova Cortex gata') "Prereq -Da did not finish: $output" }
+    if ($case -eq 'prereq-da' -and $presence -eq 'absent') {
+      # Claude runtime: the onboarding flags land in .claude.json and both case-variant keys survive.
+      $profileCheck = "const p=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));const k=Object.keys(p.projects);if(k.join('|')!=='c:/agent-motion|C:/agent-motion'||p.projects['c:/agent-motion'].hasTrustDialogAccepted!==true||p.projects['C:/agent-motion'].hasTrustDialogAccepted!==false||p.numStartups!==3||p.hasCompletedOnboarding!==true)process.exit(1)"
+      & $nodeExe -e $profileCheck "$user\.claude.json"
+      Assert-True ($LASTEXITCODE -eq 0) ".claude.json lost or changed keys: $(Get-Content -Raw "$user\.claude.json")"
+      Assert-True ((Get-Content -Raw "$user\.claude.json.nova-bak") -ceq $claudeProfileFixture) '.claude.json backup differs from the original.'
+    }
+    if ($case -eq 'prereq-da' -and $presence -eq 'present') {
+      # Codex runtime never touches Claude Code files.
+      Assert-True ((Get-Content -Raw "$user\.claude.json") -ceq $claudeProfileFixture) 'Codex runtime changed .claude.json.'
+    }
     elseif ($case -eq 'success') { Assert-True ($child.ExitCode -eq 0) "Child success did not continue wizard: $output" }
     else { Assert-True ($child.ExitCode -ne 0) "Failure reported as success: $case"; Assert-True ($output -notmatch 'Nova Cortex e gata') 'False final success.' }
     if ($case -in @('prepare','prereq','check')) {
