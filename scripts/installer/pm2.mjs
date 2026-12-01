@@ -140,7 +140,9 @@ function persistentIdentity(p, c, { exactNode = true } = {}) {
 async function pm2(c, args, adapters, mutation = false, env = c.env) {
     const timeoutMs = remaining(c, adapters, 10000);
     try {
-        return await (adapters.run ?? run)(c.tool.node, [c.tool.script, ...args], { cwd: c.root, env, timeoutMs });
+        // On a first install the engine folder does not exist yet; spawn with a missing cwd fails (ENOENT).
+        const cwd = existsSync(c.root) ? c.root : homedir();
+        return await (adapters.run ?? run)(c.tool.node, [c.tool.script, ...args], { cwd, env, timeoutMs });
     }
     catch {
         fail(mutation ? 'PM2_MUTATION_FAILED' : 'PM2_ACCESS_FAILED');

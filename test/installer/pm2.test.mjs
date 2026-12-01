@@ -276,3 +276,32 @@ test('build pause refuses to continue while the stopped daemon process stays ali
     const f = buildPauseFixture(t, { stopHangs: true });
     await assert.rejects(mod.pauseForBuild({ ...f.options, allowBuildPause: true }, f.adapters), { code: 'DAEMON_STOP_TIMEOUT' });
 });
+test('read-only PM2 commands run before the engine folder exists (first install with PM2 already running)', async t => {
+    const f = fixture(t);
+    rmSync(f.options.root, { recursive: true, force: true });
+    // Real spawn, no run adapter: a missing cwd makes spawn fail with ENOENT, reported as PM2_ACCESS_FAILED.
+    const fakePm2 = join(f.home, 'fake-pm2.cjs');
+    writeFileSync(fakePm2, "process.stdout.write(process.argv[2] === 'jlist' ? '[]' : '')\n");
+    delete f.adapters.run;
+    f.adapters.resolveNodeTool = () => ({ node: process.execPath, script: fakePm2 });
+    assert.deepEqual(await mod.readProcesses({ ...f.adapters, options: f.options }), []);
+});
+test('first install: runtime inspection with PM2 running other apps and no engine folder finds no daemon', async t => {
+    const f = fixture(t, { empty: true });
+    rmSync(f.options.root, { recursive: true, force: true });
+    const fakePm2 = join(f.home, 'fake-pm2.cjs');
+    writeFileSync(fakePm2, "process.stdout.write(process.argv[2] === 'jlist' ? JSON.stringify([{ pm_id: 3, name: 'unrelated', pid: 999, pm2_env: { status: 'online' } }]) : '')\n");
+    delete f.adapters.run;
+    f.adapters.resolveNodeTool = () => ({ node: process.execPath, script: fakePm2 });
+    const result = await mod.inspectRuntime(f.options, f.adapters);
+    assert.equal(result.selected, null);
+    assert.deepEqual(result.processes.map(p => p.name), ['unrelated']);
+});
+test('PM2 commands keep the engine folder as working directory when it exists', async t => {
+    const f = fixture(t);
+    const seen = [];
+    const original = f.adapters.run;
+    f.adapters.run = (node, args, opts) => { seen.push(opts.cwd); return original(node, args, opts); };
+    await mod.readProcesses({ ...f.adapters, options: f.options });
+    assert.deepEqual(seen, [f.options.root]);
+});
