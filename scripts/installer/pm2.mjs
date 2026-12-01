@@ -268,29 +268,45 @@ export async function pauseForBuild(options = {}, adapters = {}) {
         }
         await sleep(250);
     }
-    return async () => {
-        await pm2(c, ['restart', String(selected.id)], adapters, true);
-        const deadline = now() + 30000;
-        let seen = null;
-        for (;;) {
-            const current = (await readProcesses({ ...adapters, options: c })).find(p => p.id === selected.id);
-            const online = current && current.status === 'online' && Number.isInteger(current.pid) && current.pid > 0 && isAlive(current.pid);
-            if (online) {
-                identity(current, c);
-                // A second identical reading rules out an immediate crash loop.
-                if (seen && seen.pid === current.pid && seen.restarts === current.restarts) {
-                    return { pid: current.pid };
-                }
-                seen = current;
-            } else {
-                seen = null;
+    return () => restartSelected(c, selected, adapters);
+}
+async function restartSelected(c, selected, adapters) {
+    const now = adapters.now ?? Date.now;
+    const sleep = adapters.sleep ?? pause;
+    const isAlive = adapters.isAlive ?? alive;
+    await pm2(c, ['restart', String(selected.id)], adapters, true);
+    const deadline = now() + 30000;
+    let seen = null;
+    for (;;) {
+        const current = (await readProcesses({ ...adapters, options: c })).find(p => p.id === selected.id);
+        const online = current && current.status === 'online' && Number.isInteger(current.pid) && current.pid > 0 && isAlive(current.pid);
+        if (online) {
+            identity(current, c);
+            // A second identical reading rules out an immediate crash loop.
+            if (seen && seen.pid === current.pid && seen.restarts === current.restarts) {
+                return { pid: current.pid };
             }
-            if (now() > deadline) {
-                fail('DAEMON_RESTART_FAILED');
-            }
-            await sleep(online ? 3000 : 500);
+            seen = current;
+        } else {
+            seen = null;
         }
-    };
+        if (now() > deadline) {
+            fail('DAEMON_RESTART_FAILED');
+        }
+        await sleep(online ? 3000 : 500);
+    }
+}
+/**
+ * Restart the identified daemon so it loads a freshly built engine (used by the
+ * edition 1 migration on macOS/Linux). Returns null when no PM2 daemon is running.
+ */
+export async function restartDaemon(options = {}, adapters = {}) {
+    const c = context(options, adapters);
+    const selected = (await inspectRuntime(c, adapters)).selected;
+    if (!selected) {
+        return null;
+    }
+    return restartSelected(c, selected, adapters);
 }
 const signature = snapshot => JSON.stringify(snapshot.processes.map(p => p).sort((a, b) => a.id - b.id));
 function offsets(paths) {

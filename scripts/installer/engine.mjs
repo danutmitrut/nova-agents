@@ -47,7 +47,7 @@ function wizardTemplate(status, path) {
   return status === '??' && parts.length > 2 && parts[0] === 'templates' && WIZARD_TEMPLATES.has(parts[1]) && !parts.includes('..') && !parts.includes('');
 }
 
-function dirtyPaths(output) {
+export function dirtyPaths(output) {
   const fields = output.split('\0');
   const paths = [];
   for (let i = 0; i < fields.length; i++) {
@@ -133,6 +133,11 @@ function link(c, required) {
   if (!system.samePath(target, join(c.root, 'dist', 'cli.js'))) {
     throw fail('GLOBAL_LINK_MISMATCH', [tool]);
   }
+}
+
+/** Read-only: the global `cortextos` command must be missing or point at <root>/dist/cli.js. */
+export function checkGlobalLink(root, env, adapters = {}) {
+  link({ ...system, ...adapters, root: resolve(root), env }, false);
 }
 
 async function preflight(c, strict) {

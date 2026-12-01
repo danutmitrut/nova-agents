@@ -69,6 +69,10 @@ Prereq-ul va instala Codex CLI dar **nu se poate autentifica singur**. Scriptul 
 4. Când vezi promptul `>` în terminal, tastează `/exit`
 5. Revino în terminalul cu prereq și rulează din nou comanda de prereq — acum va trece
 
+### Dacă prereq-ul se oprește cu `NOT_ENGINE_REPOSITORY` sau `REMOTE_MISMATCH` (instalare din ediția 1, Mac/Linux)
+
+Motorul a fost instalat altfel în ediția 1. Nu rula `git reset`, `git clean` sau `git stash` și nu șterge `~/cortextos`. Rulează întâi `node scripts/nova-migrare-editia1.mjs` (doar verifică), apoi, cu acordul utilizatorului, `node scripts/nova-migrare-editia1.mjs --da`. Dacă se oprește cu `LOCAL_COMMITS`, arată-i lista și întreabă-l dacă vrea să păstreze commiturile deoparte (`--da --pastreaza-commituri`). După migrare, `bash nova-prereq.sh --da`. Detalii: `docs/migrare-editia1.md`.
+
 ### Dacă apare eroarea "lipsesc drepturi de Administrator" (Windows)
 
 Nu e o problemă critică. Continuă — Windows va afișa câte un popup UAC pentru fiecare pachet instalat (3-4 popup-uri în total). Acceptă-le pe fiecare când apar.

@@ -1,6 +1,6 @@
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { entrypointFixture } from './entrypoint-fixtures.mjs';
 
@@ -39,6 +39,24 @@ test('nova-prereq.sh passes --da to prepare only when asked', t => {
   assert.match(r.stderr, /Opțiune necunoscută/);
   assert.equal(f.events().some(x => x.startsWith('engine:')), false);
 });
+for (const [os, keychain, passes] of [['Darwin', true, true], ['Darwin', false, false], ['Linux', true, false]]) {
+  test(`nova-prereq.sh Claude auth on ${os} without credentials file, Keychain entry ${keychain ? 'present' : 'absent'}`, t => {
+    const f = entrypointFixture(t, { runtime: 'claude', failPhase: '' });
+    rmSync(join(f.home, '.claude/.credentials.json'));
+    const bin = join(f.root, 'bin');
+    const tool = (name, body) => { rmSync(join(bin, name), { force: true }); writeFileSync(join(bin, name), '#!/bin/bash\n' + body, { mode: 0o755 }); };
+    tool('uname', `echo ${os}`);
+    tool('apt-get', 'exit 0');
+    // Only existence may be asked: no -g/-w, so the secret is never read or printed.
+    tool('security', `echo "security:$*" >> "$EVENTS"\nexit ${keychain ? 0 : 44}`);
+    const r = f.runBash('nova-prereq.sh');
+    assert.equal(r.status === 0, passes, r.stdout + r.stderr);
+    assert.equal(f.events().includes('engine:prepare'), passes);
+    const asked = f.events().filter(x => x.startsWith('security:'));
+    assert.deepEqual(asked, os === 'Darwin' ? ['security:find-generic-password -s Claude Code-credentials'] : []);
+    if (!passes) assert.match(r.stdout + r.stderr, os === 'Darwin' ? /Keychain/ : /lipseste ~\/\.claude\/\.credentials\.json/);
+  });
+}
 test('Claude configuration waits for engine prepare', t => {
   const f = entrypointFixture(t, { runtime: 'claude' });
   assert.notEqual(f.runBash('nova-prereq.sh').status, 0);

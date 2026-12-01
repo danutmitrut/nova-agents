@@ -17,6 +17,8 @@ Pe macOS/Linux, separatorii sunt `/`; formele comenzilor sunt aceleași. `prepar
 
 Nu înlocui `start` cu `cortextos start boss`: helper-ul nu are fallback automat către CLI-ul upstream, deoarece acel traseu poate ocoli verificările de runtime/snapshot. Pentru Slack, wizardul pornește bridge-ul numai după `start`; nu porni manual alte procese pentru a „face să treacă” verificarea.
 
+Instalările din ediția 1 (macOS/Linux, motor clonat din `grandamenium/cortextos`, uneori cu `core.bare=true`) se mută pe versiunea fixată cu `node scripts/nova-migrare-editia1.mjs --da`; vezi `docs/migrare-editia1.md`.
+
 ## Pinul și limitele actualizării
 
 Release-ul acceptat este SHA `ee7f06f2ad687237db670118f6cdf7c6792c1572`, obținut din `refs/heads/fix/windows-telegram-submit-main-integration` al repository-ului canonic al installerului: `https://github.com/danutmitrut/cortextos.git`. Nu presupune că acest hotfix este în `main` și nu schimba pinul pentru a urma automat `main`.

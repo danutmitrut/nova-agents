@@ -193,12 +193,27 @@ else
     nova_ok "Claude Code instalat"
   fi
 
-  # Verifica autentificarea Claude Code. Claude stocheaza credentialele in
-  # ~/.claude/.credentials.json (sau similar). Fara ele, primul boot al claude
-  # in PTY se blocheaza la "Select login method" — agentii nu raspund. Forteaza
-  # userul sa faca `claude` interactiv inainte de nova-init.sh.
-  if [[ ! -f "$HOME/.claude/.credentials.json" ]]; then
-    nova_warn "Claude Code instalat dar NU autentificat (lipseste ~/.claude/.credentials.json)."
+  # Verifica autentificarea Claude Code. Fara ea, primul boot al claude in PTY se
+  # blocheaza la "Select login method", iar agentii nu raspund. Forteaza userul sa
+  # faca `claude` interactiv inainte de nova-init.sh.
+  # Unde tine Claude Code autentificarea:
+  # - Linux: ~/.claude/.credentials.json (singura verificare aici);
+  # - macOS: Keychain, intrarea "Claude Code-credentials" (fisierul de mai sus
+  #   lipseste de regula). Verificam doar ca intrarea exista: fara -g/-w,
+  #   `security` nu citeste si nu afiseaza secretul.
+  claude_authenticated() {
+    [[ -f "$HOME/.claude/.credentials.json" ]] && return 0
+    if [[ "$OS" == "mac" ]] && command -v security >/dev/null 2>&1; then
+      security find-generic-password -s "Claude Code-credentials" >/dev/null 2>&1 && return 0
+    fi
+    return 1
+  }
+  if ! claude_authenticated; then
+    if [[ "$OS" == "mac" ]]; then
+      nova_warn "Claude Code instalat dar NU autentificat (nu gasesc intrarea \"Claude Code-credentials\" in Keychain si nici ~/.claude/.credentials.json)."
+    else
+      nova_warn "Claude Code instalat dar NU autentificat (lipseste ~/.claude/.credentials.json)."
+    fi
     echo ""
     echo -e "  ${BOLD}Trebuie sa rulezi MANUAL ${CYAN}claude${RESET}${BOLD} o data inainte de nova-init.sh:${RESET}"
     echo ""
